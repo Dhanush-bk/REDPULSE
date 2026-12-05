@@ -1,0 +1,288 @@
+// REDPULSE Database Schema
+// Prisma schema for the secure blood donation network
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  DONOR
+  REQUESTER
+  BLOOD_BANK_ADMIN
+  PLATFORM_ADMIN
+}
+
+enum BloodGroup {
+  A_PLUS
+  A_MINUS
+  B_PLUS
+  B_MINUS
+  AB_PLUS
+  AB_MINUS
+  O_PLUS
+  O_MINUS
+}
+
+enum UrgencyLevel {
+  STANDARD
+  URGENT
+  CRITICAL
+}
+
+enum RequestStatus {
+  PENDING
+  UNDER_REVIEW
+  VERIFIED
+  IN_PROGRESS
+  FULFILLED
+  REJECTED
+  CANCELLED
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  STANDBY
+  UNAVAILABLE
+}
+
+enum AvailabilityPreference {
+  IMMEDIATE
+  WEEKENDS
+  EMERGENCY_ONLY
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum CampStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+}
+
+enum ContactStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum ConsentType {
+  PRIVACY_POLICY
+  DATA_SHARING
+  EMERGENCY_ALERTS
+  CAMP_NOTIFICATIONS
+}
+
+model User {
+  id            String    @id() @default(uuid()) @db.Uuid
+  email         String    @unique @db.Citext
+  passwordHash  String
+  name          String
+  role          UserRole  @default(DONOR)
+  city          String?
+  pinCode       String?
+  verified      Boolean   @default(false)
+  status        String    @default("active") // active | suspended
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  donorProfile    DonorProfile?
+  bloodRequests   BloodRequest[]
+  contactRequests ContactRequest[] // as requester
+  donationRecords DonationRecord[]
+  sessions        Session[]
+  consentRecords  ConsentRecord[]
+  auditLogs       AuditLog[]
+
+  @@index([email])
+  @@index([role])
+  @@index([status])
+}
+
+model DonorProfile {
+  id                    String              @id() @default(uuid()) @db.Uuid
+  userId                String              @unique @db.Uuid
+  publicAlias           String              // Privacy-safe display name
+  bloodGroup            BloodGroup
+  phone                 String?             // Never exposed publicly
+  city                  String
+  pinCodeFull           String?             // Internal only, never public
+  pinCodePrefix         String              // Masked PIN e.g., "560***"
+  availability          AvailabilityStatus  @default(AVAILABLE)
+  availabilityPreference AvailabilityPreference @default(IMMEDIATE)
+  verificationStatus    VerificationStatus  @default(PENDING)
+  donationsCount        Int                 @default(0)
+  lastDonatedAt         DateTime?
+  responseRatePercent   Int                 @default(100)
+  hideFromPublicSearch  Boolean           @default(false)
+  relayOnlyContact      Boolean           @default(true)
+  emergencySmsAlerts    Boolean           @default(true)
+  campNotifications     Boolean           @default(true)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  donationRecords       DonationRecord[]
+  contactRequests       ContactRequest[]    // as donor (receiving requests)
+
+  @@index([userId])
+  @@index([bloodGroup])
+  @@index([city])
+  @@index([verificationStatus])
+  @@index([availability])
+}
+
+model BloodRequest {
+  id             String        @id() @default(uuid()) @db.Uuid
+  requesterId    String        @db.Uuid
+  bloodGroup     BloodGroup
+  unitsRequested Int           @default(1)
+  hospital       String
+  city           String
+  pinCode        String
+  urgency        UrgencyLevel  @default(STANDARD)
+  status         RequestStatus @default(PENDING)
+  requiredDate   DateTime
+  notes          String?
+  matchedDonorsCount Int      @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  requester      User          @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+
+  @@index([requesterId])
+  @@index([status])
+  @@index([bloodGroup])
+  @@index([city])
+  @@index([urgency])
+  @@index([createdAt])
+}
+
+model ContactRequest {
+  id            String        @id() @default(uuid()) @db.Uuid
+  donorId       String        @db.Uuid
+  donorAlias    String
+  requesterId   String?       @db.Uuid
+  requesterName String
+  hospitalName  String
+  bloodGroup    BloodGroup
+  urgency       UrgencyLevel
+  message       String
+  status        ContactStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  donor         DonorProfile  @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  requester     User?         @relation(fields: [requesterId], references: [id], onDelete: SetNull)
+
+  @@index([donorId])
+  @@index([requesterId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model BloodBank {
+  id             String   @id() @default(uuid()) @db.Uuid
+  name           String
+  city           String
+  pinCode        String
+  verified       Boolean  @default(false)
+  emergency24x7  Boolean  @default(false)
+  inventory      Json     // Record<BloodGroup, number>
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([city])
+  @@index([verified])
+}
+
+model DonationCamp {
+  id          String      @id() @default(uuid()) @db.Uuid
+  title       String
+  organizer   String
+  city        String
+  venue       String
+  date        DateTime
+  timeWindow  String
+  slotsTotal  Int
+  slotsBooked Int         @default(0)
+  status      CampStatus  @default(UPCOMING)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([city])
+  @@index([status])
+  @@index([date])
+}
+
+model DonationRecord {
+  id             String   @id() @default(uuid()) @db.Uuid
+  donorId        String   @db.Uuid
+  donorProfileId String?  @db.Uuid
+  date           DateTime
+  hospitalOrCamp String
+  city           String
+  units          Int      @default(1)
+  bloodGroup     BloodGroup
+  certificateCode String
+  createdAt      DateTime @default(now())
+
+  donor          User          @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  donorProfile   DonorProfile? @relation(fields: [donorProfileId], references: [id], onDelete: SetNull)
+
+  @@index([donorId])
+  @@index([donorProfileId])
+  @@index([date])
+  @@index([bloodGroup])
+}
+
+model ConsentRecord {
+  id        String      @id() @default(uuid()) @db.Uuid
+  userId    String      @db.Uuid
+  type      ConsentType
+  consented Boolean
+  createdAt DateTime    @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([type])
+}
+
+model Session {
+  id        String   @id() @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String   @id() @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  action    String
+  entityType String?
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
